@@ -170,8 +170,8 @@ svg.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wid
 .empty b { display: block; color: var(--bone); font-size: 17px; }
 
 /* ───────── طبقات: موافقة / سحب / تنبيه ───────── */
-#overlay { position: fixed; inset: 0; display: none; place-items: center; background: rgba(8,9,11,.72); z-index: 50; }
-#overlay.on { display: grid; animation: fade .18s ease; }
+#overlay, #modal { position: fixed; inset: 0; display: none; place-items: center; background: rgba(8,9,11,.72); z-index: 50; }
+#overlay.on, #modal.on { display: grid; animation: fade .18s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .dialog { --c: 22px; width: 460px; max-width: 92vw; padding: 26px 28px 24px; animation: rise .22s ease; }
 @keyframes rise { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -196,3 +196,59 @@ svg.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wid
 /* نقل بحجم غير معروف: وميض يعبر الشرائح */
 .charge.indet .seg { animation: sweep 1.4s linear infinite; animation-delay: calc(var(--i) * 45ms); }
 @keyframes sweep { 0% { background: var(--s2); } 12% { background: var(--accent); } 34%, 100% { background: var(--s2); } }
+
+/* ───────── QR والإعدادات والاتصال اليدوي ───────── */
+.sidelinks { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0 6px; }
+.qrcard { display: grid; place-items: center; filter: drop-shadow(0 10px 30px rgba(0,0,0,.45)); }
+.qrcard svg { display: block; max-width: 100%; height: auto; }
+.hero2 { flex: 1; display: flex; align-items: center; justify-content: center; gap: 44px; }
+.hero2 .txt { max-width: 330px; }
+.hero2 h2 { font-family: 'Lalezar'; font-size: 40px; font-weight: 400; line-height: 1.3; }
+.hero2 p { color: var(--mute); margin-top: 4px; }
+.hero2 ol { list-style: none; margin: 18px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.hero2 li { display: flex; gap: 12px; align-items: center; font-weight: 500; }
+.hero2 li b { font-family: 'Lalezar'; font-weight: 400; font-size: 22px; color: var(--ink); background: var(--volt); width: 34px; height: 34px; display: grid; place-items: center; flex: none; --c: 8px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
+.codebox { margin-top: 18px; padding: 10px 14px; --c: 11px; display: inline-flex; flex-direction: column; }
+.codebox .k { font-size: 11px; font-weight: 700; color: var(--mute); }
+.codebox .v { font-family: 'Lalezar'; font-size: 30px; letter-spacing: .08em; line-height: 1.2; direction: ltr; text-align: start; color: var(--volt); }
+.tools { display: flex; gap: 8px; margin: 12px 0 0; flex-wrap: wrap; }
+.dialog.wide { width: 560px; max-height: 88vh; display: flex; flex-direction: column; }
+.dialog .body { overflow-y: auto; margin: 10px -6px 0; padding: 0 6px; }
+.dialog .qrwrap { display: grid; place-items: center; margin: 14px 0 6px; }
+.sgroup { margin: 18px 0 4px; font-size: 12px; font-weight: 700; color: var(--volt); letter-spacing: .04em; }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.srow:last-child { border-bottom: 0; }
+.srow b { display: block; font-weight: 500; }
+.srow small { color: var(--mute); font-size: 12px; display: block; max-width: 330px; line-height: 1.5; }
+.srow .path { direction: ltr; text-align: end; font-size: 12px; color: var(--mute); max-width: 250px; }
+.srow input { background: var(--ink); border: 1px solid var(--line2); padding: 8px 12px; width: 210px; outline: 0; -webkit-user-select: text; user-select: text; }
+.srow input:focus, .minput:focus { border-color: var(--volt); }
+.minput { width: 100%; background: var(--ink); border: 1px solid var(--line2); padding: 14px 16px; font-size: 22px; font-family: 'Lalezar'; letter-spacing: .06em; direction: ltr; text-align: center; outline: 0; margin-top: 14px; -webkit-user-select: text; user-select: text; }
+.switch { --c: 8px; width: 50px; height: 26px; background: var(--line2); position: relative; flex: none; transition: background .15s;
+  clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
+.switch i { position: absolute; top: 3px; inset-inline-end: 3px; width: 20px; height: 20px; background: var(--mute); transition: inset-inline-end .15s, background .15s; }
+.switch.on { background: rgba(255,194,26,.35); }
+.switch.on i { inset-inline-end: 27px; background: var(--volt); }
+.hint { margin-top: 14px; padding: 10px 14px; border-inline-start: 3px solid var(--volt); background: rgba(255,194,26,.07); font-size: 13px; color: var(--bone); max-width: 560px; }
+.dialog .about { margin-top: 16px; text-align: center; font-size: 12px; color: var(--mute); }
+
+/* ───────── نافذة الإرسال السريع ───────── */
+#qapp { display: flex; flex-direction: column; height: 100vh; padding: 20px 22px 14px;
+  background-image: repeating-linear-gradient(118deg, transparent 0, transparent 33px, rgba(255,255,255,.028) 33px, rgba(255,255,255,.028) 34px); }
+.qhead { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.qhead .mark { width: 46px; height: 46px; }
+#qbody { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 14px; }
+.qlist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.qfoot { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); }
+.qcenter { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; }
+.qcenter h2 { font-family: 'Lalezar'; font-weight: 400; font-size: 34px; line-height: 1.3; }
+.qcenter .bolt { width: 78px; height: 138px; }
+.qnum { font-family: 'Lalezar'; font-size: 104px; line-height: 1.05; }
+.qbar { display: flex; gap: 4px; height: 24px; width: 100%; margin: 6px 0 12px; }
+.dialog.wide { max-height: 94vh; padding-bottom: 20px; }
+.dialog .body { flex: 1; min-height: 0; }
+.dialog .body::-webkit-scrollbar, .qlist::-webkit-scrollbar { width: 8px; }
+.dialog .body::-webkit-scrollbar-thumb, .qlist::-webkit-scrollbar-thumb { background: var(--line2); }
+.dialog .body::-webkit-scrollbar-track { background: transparent; }
+.dialog.wide .btns { margin-top: 14px; } .dialog.wide .btn { min-height: 46px; }
+.dialog.wide h2 { font-size: 28px; }

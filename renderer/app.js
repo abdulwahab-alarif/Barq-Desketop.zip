@@ -4,7 +4,8 @@
   var api = window.barq;
   var S = {
     self: { name: '', addresses: [], port: 0 }, peers: [], selected: null, queue: [], tab: 'send',
-    transfer: { phase: 'idle' }, offer: null, received: [], editingName: false, lastSend: null, trust: false
+    transfer: { phase: 'idle' }, offer: null, received: [], editingName: false, lastSend: null, trust: false,
+    pair: null, cfg: null, lowSince: 0
   };
   var $ = function (id) { return document.getElementById(id); };
   var SEGS = 40;
@@ -34,7 +35,7 @@
     if (i <= 0 || i === name.length - 1) return '<bdi>' + esc(name) + '</bdi>';
     return '<bdi>' + esc(name.slice(0, i)) + '</bdi><span dir="ltr" style="unicode-bidi:isolate">' + esc(name.slice(i)) + '</span>';
   }
-  function platLabel(p) { return p === 'android' ? 'أندرويد' : p === 'windows' ? 'ويندوز' : esc(p); }
+  function platLabel(p) { return p === 'android' ? 'أندرويد' : p === 'windows' ? 'ويندوز' : p === 'device' ? 'جهاز' : esc(p); }
   function kindOf(name) {
     var ext = (name.lastIndexOf('.') >= 0 ? name.slice(name.lastIndexOf('.') + 1) : '').toLowerCase();
     if (/^(jpe?g|png|gif|webp|heic|bmp)$/.test(ext)) return { l: ext.toUpperCase(), c: VOLT };
@@ -48,6 +49,8 @@
     var k = kindOf(name);
     return '<span class="ftag" style="background:' + k.c + '24;color:' + k.c + '">' + esc(k.l) + '</span>';
   }
+  function modal(html) { var m = $('modal'); m.innerHTML = html; m.classList.add('on'); }
+  function closeModal() { var m = $('modal'); m.classList.remove('on'); m.innerHTML = ''; }
   var ICON = {
     send: '<path d="M5 3h14M12 20V8M6 14l6-6 6 6"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -56,7 +59,8 @@
     check: '<path d="M5 12.5l5 5L19 7"/>',
     open: '<path d="M11 13l9-9M14 4h6v6M18 14v6H4V6h6"/>',
     phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path d="M10.5 18h3"/>',
-    pc: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>'
+    pc: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+    clip: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/>'
   };
   function ic(name, cls) { return '<svg class="ic ' + (cls || '') + '" viewBox="0 0 24 24">' + ICON[name] + '</svg>'; }
   var BOLT = 'M36 0L0 54h24L18 96l38-58H32z';
@@ -123,16 +127,19 @@
     if (S.tab === 'received') renderReceived(); else renderSend();
   }
 
+  function qrHtml(size) {
+    if (!S.pair || !S.pair.uri) return '<div class="mute" style="padding:30px;text-align:center">لا توجد شبكة.<br>اتصل بـ Wi-Fi أو شغّل نقطة اتصال.</div>';
+    return window.BarqQR.render(S.pair.uri, size);
+  }
+
   function renderSend() {
     var p = $('panel'), peer = selPeer();
     if (!S.peers.length) {
-      p.innerHTML = '<div class="hero"><div class="radar"><i></i><i></i><i></i><span class="mark"><svg viewBox="0 0 56 96"><path d="' + BOLT + '"/></svg></span></div>' +
-        '<h2>نبحث عن جوالك…</h2><p>الحاسوب جاهز. لا تحتاج إنترنت، يكفي أن يكون الجهازان على نفس الشبكة.</p>' +
-        '<div class="steps">' +
-        '<div class="step slash bordered"><b>1</b>افتح برق على الجوال</div>' +
-        '<div class="step slash bordered"><b>2</b>اضغط أيقونة الحاسوب أعلى الشاشة</div>' +
-        '<div class="step slash bordered"><b>3</b>تأكد أنهما على نفس الشبكة</div></div>' +
-        '<p style="font-size:12px;margin-top:16px">إذا سألك ويندوز عن جدار الحماية، اختر <b style="color:var(--bone)">السماح</b> للشبكات الخاصة.</p></div>';
+      p.innerHTML = '<div class="hero2"><div class="qrcard" id="qrbox">' + qrHtml(300) + '</div><div class="txt">' +
+        '<h2>امسح الرمز من جوالك</h2><p>بدون إنترنت وبدون باقة. يكفي أن يكون الجهازان على نفس الشبكة.</p>' +
+        '<ol><li><b>1</b>افتح برق على الجوال</li><li><b>2</b>اضغط أيقونة الحاسوب</li><li><b>3</b>اضغط "مسح QR" ووجّه الكاميرا هنا</li></ol>' +
+        (S.pair && S.pair.code ? '<div class="codebox slash bordered"><span class="k">أو اكتب هذا الكود على حاسوب آخر</span><span class="v">' + esc(S.pair.code) + '</span></div>' : '') +
+        '<p style="font-size:12px;margin-top:14px">إذا سألك ويندوز عن جدار الحماية، اختر <b style="color:var(--bone)">السماح</b> للشبكات الخاصة.</p></div></div>';
       return;
     }
     if (!peer) {
@@ -148,8 +155,12 @@
       '<span class="dz-in"></span>' + ic('fileup') +
       (has ? '<span class="big">أضف المزيد</span><span class="mute">اسحب ملفات أو اضغط للاختيار</span>'
            : '<span class="big">اسحب الملفات وأفلتها هنا</span><span class="mute">أو اضغط لاختيار ملفات من الحاسوب</span>') + '</div>' +
+      '<div class="tools"><button class="btn small ghost" data-act="pick"><span>ملفات</span></button>' +
+      '<button class="btn small ghost" data-act="pickFolder"><span>مجلد</span></button>' +
+      '<button class="btn small ghost" data-act="clipboard"><span>إرسال الحافظة</span></button></div>' +
       (has ? '<div class="queue scroll">' + S.queue.map(function (f, i) {
-        return '<div class="frow slash bordered">' + ftag(f.name) + '<div class="meta"><div class="ellipsis">' + fname(f.name) + '</div><div class="tag mute">' + esc(fmtSize(f.size)) + '</div></div>' +
+        var sub = f.isDir ? 'مجلد • ' + f.count + ' ملف • ' + fmtSize(f.size) + ' • يُرسل كملف ZIP' : fmtSize(f.size);
+        return '<div class="frow slash bordered">' + (f.isDir ? '<span class="ftag" style="background:#6FE3D024;color:#6FE3D0">ZIP</span>' : ftag(f.name)) + '<div class="meta"><div class="ellipsis">' + fname(f.name) + '</div><div class="tag mute">' + esc(sub) + '</div></div>' +
           '<button class="iconbtn" data-act="removeFile" data-i="' + i + '" aria-label="إزالة">' + ic('close') + '</button></div>';
       }).join('') + '</div>' +
         '<div class="sendbar"><div class="sum">' + num(S.queue.length) + ' ملف • ' + esc(fmtSize(queueBytes())) + '</div>' +
@@ -181,6 +192,11 @@
   function renderTransfer() {
     var t = S.transfer, send = t.direction === 'send', accent = send ? VOLT : ARC;
     var m = $('main');
+    if (t.phase === 'preparing') {
+      m.innerHTML = '<div class="xfer result"><div class="radar"><i></i><i></i><i></i><span class="mark"><svg viewBox="0 0 56 96"><path d="' + BOLT + '"/></svg></span></div>' +
+        '<h2>جارٍ تجهيز المجلد…</h2><p>' + fname(t.fileName || '') + '</p></div>';
+      return;
+    }
     if (t.phase === 'active') {
       var segs = ''; for (var i = 0; i < SEGS; i++) segs += '<span class="seg" style="--i:' + i + '"></span>';
       m.innerHTML = '<div class="xfer" style="--accent:' + accent + '">' +
@@ -191,6 +207,7 @@
         '<div class="stats"><div class="stat"><div class="k">السرعة</div><div class="v" id="x-speed">—</div></div>' +
         '<div class="stat"><div class="k">تم نقله</div><div class="v" id="x-done">—</div><div class="sub" id="x-of"></div></div>' +
         '<div class="stat"><div class="k">المتبقي</div><div class="v" id="x-eta">—</div></div></div>' +
+        '<div class="hint" id="x-hint" style="display:none">السرعة منخفضة. غالباً الاتصال على نطاق 2.4GHz أو الجهاز بعيد عن الراوتر. اتصل بشبكة 5GHz وقرّب الجهازين من الراوتر لتحصل على سرعة أعلى بعدة أضعاف.</div>' +
         '<div><button class="btn ghost" data-act="cancel">إلغاء النقل</button></div></div>';
       updateProgress();
       return;
@@ -236,6 +253,8 @@
     $('x-done').textContent = fmtSize(t.done);
     $('x-of').textContent = known ? 'من ' + fmtSize(t.total) : '';
     $('x-eta').textContent = known && t.speed > 0 ? fmtDur((t.total - t.done) / t.speed) : '—';
+    if (t.speed > 0 && t.speed < 4 * 1048576 && known && t.total > 30 * 1048576 && t.total - t.done > 20 * 1048576) { if (!S.lowSince) S.lowSince = Date.now(); } else S.lowSince = 0;
+    var hint = $('x-hint'); if (hint) hint.style.display = S.lowSince && Date.now() - S.lowSince > 6000 ? 'block' : 'none';
   }
 
   // ───────── نافذة الموافقة ─────────
@@ -250,6 +269,51 @@
       '<div class="check" data-act="toggleTrust" role="checkbox" tabindex="0"><span class="box" id="trustBox"></span>اسمح دائماً لهذا الجهاز (بدون سؤال)</div>' +
       '<div class="btns"><button class="btn arc" data-act="accept">قبول</button><button class="btn ghost" data-act="reject">رفض</button></div></div>';
     ov.classList.add('on');
+  }
+
+  function showQr() {
+    var code = S.pair && S.pair.code ? '<div style="text-align:center"><div class="codebox slash bordered"><span class="k">كود الاتصال (لحاسوب آخر)</span><span class="v">' + esc(S.pair.code) + '</span></div></div>' : '';
+    modal('<div class="dialog wide slash bordered"><h2>ربط الجوال</h2><div class="lead">افتح برق على الجوال ← أيقونة الحاسوب ← مسح QR</div>' +
+      '<div class="qrwrap"><div class="qrcard">' + qrHtml(340) + '</div></div>' + code +
+      '<div class="btns"><button class="btn ghost" data-act="closeModal"><span>إغلاق</span></button></div></div>');
+  }
+
+  function showManual() {
+    modal('<div class="dialog slash bordered"><h2>اتصال بكود أو عنوان</h2>' +
+      '<div class="lead">اكتب الكود الظاهر على الجهاز الآخر (مثل <span class="num">7K3P-9XQ2</span>) أو عنوانه (مثل <span class="num">192.168.1.5</span>).</div>' +
+      '<input class="minput" id="manualInput" maxlength="40" placeholder="XXXX-XXXX" autofocus>' +
+      (S.pair && S.pair.code ? '<div class="mute" style="font-size:12px;margin-top:12px">كود هذا الحاسوب: <b class="num" style="color:var(--volt)">' + esc(S.pair.code) + '</b></div>' : '') +
+      '<div class="btns"><button class="btn" id="manualGo" data-act="manualGo"><span>اتصال</span></button><button class="btn ghost" data-act="closeModal"><span>إلغاء</span></button></div></div>');
+    var inp = $('manualInput'); inp.focus();
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') actions.manualGo(); });
+  }
+
+  function toggleRow(key, title, sub, extra) {
+    var on = S.cfg && S.cfg.settings[key];
+    return '<div class="srow"><div><b>' + title + '</b><small>' + sub + '</small></div>' +
+      '<button class="switch' + (on ? ' on' : '') + '" data-act="toggle" data-key="' + key + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (extra || '') + '><i></i></button></div>';
+  }
+
+  function showSettings() {
+    var c = S.cfg; if (!c) return;
+    var s = c.settings;
+    modal('<div class="dialog wide slash bordered"><h2>الإعدادات</h2><div class="body">' +
+      '<div class="sgroup">الجهاز</div>' +
+      '<div class="srow"><div><b>اسم هذا الحاسوب</b><small>يظهر للجوالات القريبة</small></div><div style="display:flex;gap:8px"><input id="setName" maxlength="24" value="' + esc(S.self.name) + '"><button class="btn small" data-act="saveName"><span>حفظ</span></button></div></div>' +
+      '<div class="srow"><div><b>كود الاتصال</b><small>لتوصيل حاسوب آخر بكتابته</small></div><b class="num disp" style="color:var(--volt);font-size:24px">' + esc(c.pair.code || '—') + '</b></div>' +
+      '<div class="sgroup">الملفات المستلمة</div>' +
+      '<div class="srow"><div><b>مجلد الاستلام</b><div class="path ellipsis" title="' + esc(s.downloadDir) + '">' + esc(s.downloadDir) + '</div></div><div style="display:flex;gap:8px"><button class="btn small ghost" data-act="chooseDir"><span>تغيير</span></button><button class="btn small ghost" data-act="openFolder"><span>فتح</span></button></div></div>' +
+      '<div class="sgroup">التشغيل</div>' +
+      toggleRow('keepInTray', 'البقاء في الخلفية عند الإغلاق', 'يبقى برق بجانب الساعة جاهزاً لاستقبال ملفات الجوال') +
+      toggleRow('autoStart', 'تشغيل برق مع ويندوز', 'يبدأ مخفياً بجانب الساعة عند فتح الجهاز') +
+      toggleRow('notifications', 'الإشعارات', 'تنبيه عند وصول ملفات أو طلب إرسال') +
+      (c.sendToSupported ? toggleRow('sendTo', 'إرسال عبر برق من الزر الأيمن', 'زر يمين على أي ملف أو مجلد ← إرسال إلى ← إرسال عبر برق') : '') +
+      '<div class="sgroup">الأجهزة الموثوقة</div>' +
+      (c.trusted.length ? c.trusted.map(function (t) {
+        return '<div class="srow"><div><b>' + esc(t.name) + '</b><small>تُقبل ملفاته بدون سؤال</small></div><button class="link danger" data-act="untrust" data-id="' + esc(t.id) + '">إزالة</button></div>';
+      }).join('') : '<div class="srow"><small>لا توجد أجهزة موثوقة. عند وصول طلب اختر "اسمح دائماً لهذا الجهاز".</small></div>') +
+      '</div><div class="about">برق للحاسوب ' + num(c.version) + ' • تطوير عبدالوهاب بن العارف</div>' +
+      '<div class="btns"><button class="btn" data-act="closeModal"><span>تم</span></button></div></div>');
   }
 
   // ───────── إجراءات ─────────
@@ -283,6 +347,34 @@
     openFile: function (el) { var f = S.received[Number(el.dataset.i)]; if (f) api.openFile(f.path); },
     reveal: function (el) { var f = S.received[Number(el.dataset.i)]; if (f) api.reveal(f.path); },
     editName: function () { S.editingName = true; renderSelf(); },
+    settings: function () { api.getSettings().then(function (c) { S.cfg = c; S.pair = c.pair; showSettings(); }); },
+    qr: function () { api.pairInfo().then(function (p) { S.pair = p; showQr(); }); },
+    manual: function () { api.pairInfo().then(function (p) { S.pair = p; showManual(); }); },
+    closeModal: closeModal,
+    manualGo: function () {
+      var v = $('manualInput').value.trim(); if (!v) return;
+      var b = $('manualGo'); b.firstChild.textContent = 'جارٍ البحث…'; b.disabled = true;
+      api.addManual(v).then(function (r) {
+        if (r.error) { b.firstChild.textContent = 'اتصال'; b.disabled = false; toast(r.error); return; }
+        closeModal(); S.selected = r.peer.id; S.tab = 'send'; toast('تم الاتصال بـ ' + r.peer.name);
+        setPeers(S.peers.some(function (p) { return p.id === r.peer.id; }) ? S.peers : S.peers.concat([r.peer]));
+      });
+    },
+    toggle: function (el) {
+      var k = el.dataset.key;
+      api.setSetting(k, !S.cfg.settings[k]).then(function (r) { if (r.error) toast(r.error); else { S.cfg.settings = r.settings; showSettings(); } });
+    },
+    chooseDir: function () { api.chooseDir().then(function (r) { if (!r) return; if (r.error) toast(r.error); else { S.cfg.settings = r.settings; showSettings(); } }); },
+    untrust: function (el) { api.removeTrusted(el.dataset.id).then(function (list) { S.cfg.trusted = list; showSettings(); }); },
+    saveName: function () {
+      var v = $('setName').value.trim(); if (!v) return;
+      api.setName(v).then(function (n) { S.self.name = n; renderSelf(); toast('تم حفظ الاسم'); });
+    },
+    pickFolder: function () { api.pickFolder().then(function (infos) { if (infos && infos.length) { if (infos[0].tooBig) toast('المجلد كبير جداً (أكثر من 4 جيجابايت أو 65 ألف ملف)'); else addFiles(infos); } }); },
+    clipboard: function () {
+      var peer = selPeer(); if (!peer) return;
+      api.sendClipboard({ peerId: peer.id }).then(function (r) { if (r && r.error) toast(r.error); });
+    },
     accept: function () { if (S.offer) api.respondOffer({ id: S.offer.id, accept: true, trust: S.trust }); S.offer = null; showOffer(); },
     reject: function () { if (S.offer) api.respondOffer({ id: S.offer.id, accept: false, trust: false }); S.offer = null; showOffer(); },
     toggleTrust: function () {
@@ -328,7 +420,12 @@
   function loadReceived() { return api.listReceived().then(function (l) { S.received = l; if (S.transfer.phase === 'idle') renderMain(); }); }
 
   api.onPeers(setPeers);
-  api.onSelf(function (s) { S.self = s; if (!S.editingName) renderSelf(); });
+  api.onSelf(function (s) {
+    var changed = JSON.stringify(s.addresses) !== JSON.stringify(S.self.addresses);
+    S.self = s; if (!S.editingName) renderSelf();
+    if (changed) api.pairInfo().then(function (p) { S.pair = p; if (S.transfer.phase === 'idle' && S.tab === 'send' && !S.peers.length) renderMain(); });
+  });
+  api.onSettings(function (st) { if (S.cfg) S.cfg.settings = st; });
   api.onTransfer(function (t) {
     var changed = t.phase !== S.transfer.phase || t.direction !== S.transfer.direction;
     S.transfer = t;
@@ -340,7 +437,8 @@
 
   api.getState().then(function (st) {
     S.self = st.self; S.transfer = st.transfer;
-    renderSelf(); setPeers(st.peers); renderMain(); loadReceived();
+    renderSelf(); setPeers(st.peers); loadReceived();
+    api.pairInfo().then(function (p) { S.pair = p; renderMain(); });
     if (st.offers && st.offers.length) { S.offer = st.offers[0]; showOffer(); }
   });
 })();

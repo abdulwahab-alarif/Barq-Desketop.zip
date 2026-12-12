@@ -6,6 +6,7 @@ app.disableHardwareAcceleration();
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'barq-home-'));
 app.setPath('userData', path.join(home, 'userData'));
 app.setPath('downloads', path.join(home, 'Downloads'));
+process.argv = [process.argv[0], '.'];
 require('../main.js'); // يشغّل البرنامج الحقيقي
 const P = require('../src/core/protocol');
 const { Discovery } = require('../src/core/discovery');

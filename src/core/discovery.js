@@ -125,21 +125,26 @@ class Discovery extends EventEmitter {
 
 /** قائمة الأجهزة المرئية الآن؛ يسقط الجهاز إذا لم يُسمع منه خلال [ttlMs]. */
 class PeerBook {
-  constructor(ttlMs = 7000) { this.ttl = ttlMs; this.map = new Map(); }
+  constructor(ttlMs = 7000) { this.ttl = ttlMs; this.map = new Map(); this.pinned = new Set(); }
   seen(p) {
     const prev = this.map.get(p.id);
     this.map.set(p.id, { peer: p, t: Date.now() });
     return !prev || prev.peer.host !== p.host || prev.peer.port !== p.port || prev.peer.name !== p.name;
   }
+  /** جهاز يدوي لا يسقط بانتهاء المهلة (لأنه لا يعلن عن نفسه). */
+  pin(p) { this.pinned.add(p.id); this.map.set(p.id, { peer: p, t: Date.now() }); }
   prune() {
     const now = Date.now();
     let changed = false;
-    this.map.forEach((v, k) => { if (now - v.t > this.ttl) { this.map.delete(k); changed = true; } });
+    this.map.forEach((v, k) => { if (!this.pinned.has(k) && now - v.t > this.ttl) { this.map.delete(k); changed = true; } });
     return changed;
   }
   get(id) { const v = this.map.get(id); return v ? v.peer : null; }
   list() {
-    return Array.from(this.map.values()).map((v) => v.peer)
+    const all = Array.from(this.map.values()).map((v) => v.peer);
+    // الجهاز اليدوي يختفي إذا ظهر الجهاز نفسه تلقائياً بعنوانه
+    const real = new Set(all.filter((p) => !p.id.startsWith('manual-')).map((p) => p.host));
+    return all.filter((p) => !(p.id.startsWith('manual-') && real.has(p.host)))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   }
 }

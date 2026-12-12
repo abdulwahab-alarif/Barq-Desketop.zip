@@ -7,6 +7,21 @@ const { EventEmitter } = require('events');
 const P = require('./core/protocol');
 const { Discovery, PeerBook, localAddresses } = require('./core/discovery');
 const { Receiver, SendSession } = require('./core/transfer');
+const { zipFolder } = require('./zip');
+const { parseTarget, buildPairUri, encodeAddress } = require('./pairing');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** هل يقبل [host]:[port] اتصال TCP؟ */
+function tcpReachable(host, port, ms) {
+  const net = require('net');
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    const t = setTimeout(() => { s.destroy(); resolve(false); }, ms);
+    s.once('connect', () => { clearTimeout(t); s.destroy(); resolve(true); });
+    s.once('error', () => { clearTimeout(t); resolve(false); });
+  });
+}
 
 /** اسم غير مستخدم داخل [dir]: file.ext ثم file (1).ext ... */
 function uniquePath(dir, name) {
@@ -24,6 +39,10 @@ class Config {
     let data = {};
     try { data = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch (_) { /* أول تشغيل */ }
     this.data = Object.assign({ id: crypto.randomBytes(8).toString('hex'), name: '', trusted: {} }, data);
+    this.data.settings = Object.assign(
+      { downloadDir: '', autoStart: false, keepInTray: true, notifications: true, sendTo: true },
+      this.data.settings || {}
+    );
     if (!this.data.name) this.data.name = P.cleanLabel(os.hostname());
     this.save();
   }
@@ -38,7 +57,7 @@ class Engine extends EventEmitter {
   constructor({ configDir, downloadDir, platform = 'windows', discoveryPort, transferPort }) {
     super();
     this.config = new Config(configDir);
-    this.downloadDir = downloadDir;
+    this.defaultDownloadDir = downloadDir;
     this.platform = platform;
     this.transferPortPref = transferPort;
     this.peerBook = new PeerBook();
@@ -53,6 +72,9 @@ class Engine extends EventEmitter {
     this.samples = [];
     this.timer = null;
   }
+
+  /** مجلد الاستلام: المختار في الإعدادات أو الافتراضي (التنزيلات\Barq). */
+  get downloadDir() { return this.config.data.settings.downloadDir || this.defaultDownloadDir; }
 
   // ───────── دورة الحياة ─────────
   async start() {
@@ -131,16 +153,36 @@ class Engine extends EventEmitter {
   dismissTransfer() { if (this.t.phase !== 'active') { this.t = this._idleTransfer(); this.emit('transfer', this._publicTransfer()); } }
 
   // ───────── الإرسال ─────────
-  async send(peerId, paths) {
-    if (this.t.phase === 'active') throw new Error('هناك نقل جارٍ الآن');
-    const peer = this.peerBook.get(peerId);
+  /** paths: ملفات أو مجلدات (المجلد يُرسل كملف ZIP). extraCleanup: مجلدات مؤقتة تُحذف بعد النقل. */
+  async send(peerId, paths, extraCleanup = []) {
+    if (this.t.phase === 'active' || this.t.phase === 'preparing') throw new Error('هناك نقل جارٍ الآن');
+    const peer = this.peerBook.get(peerId) || this.peers().find((p) => p.id === peerId);
     if (!peer) throw new Error('الجهاز لم يعد ظاهراً على الشبكة');
+    const temps = extraCleanup.slice();
+    const cleanup = () => temps.forEach((d) => { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) { /* ignore */ } });
     const files = [];
-    for (const p of paths) {
-      const st = fs.statSync(p);
-      if (st.isFile()) files.push({ path: p, name: path.basename(p), size: st.size });
+    try {
+      for (const p of paths) {
+        const st = fs.statSync(p);
+        if (st.isFile()) files.push({ path: p, name: path.basename(p), size: st.size });
+        else if (st.isDirectory()) {
+          const name = path.basename(p) || 'folder';
+          this.t = { phase: 'preparing', direction: 'send', peerName: peer.name, fileName: name };
+          this.emit('transfer', this._publicTransfer());
+          const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'barq-zip-'));
+          temps.push(tdir);
+          const out = path.join(tdir, name + '.zip');
+          await zipFolder(p, out);
+          files.push({ path: out, name: name + '.zip', size: fs.statSync(out).size });
+        }
+      }
+      if (!files.length) throw new Error('لم تُختر ملفات صالحة');
+    } catch (e) {
+      cleanup();
+      this.t = this._idleTransfer();
+      this.emit('transfer', this._publicTransfer());
+      throw e;
     }
-    if (!files.length) throw new Error('لم تُختر ملفات صالحة');
     const total = files.reduce((a, f) => a + f.size, 0);
     this._beginTransfer({ direction: 'send', peerName: peer.name, peerId, count: files.length, total, files: files.map((f) => ({ name: f.name, size: f.size })) });
     this.session = new SendSession({
@@ -152,7 +194,15 @@ class Engine extends EventEmitter {
     session.run().then(
       () => this._finishTransfer({ phase: 'done' }),
       (e) => this._finishTransfer({ phase: e.name === 'TransferCancelled' ? 'cancelled' : 'failed', error: e.message })
-    ).then(() => { if (this.session === session) this.session = null; });
+    ).then(() => { cleanup(); if (this.session === session) this.session = null; });
+  }
+
+  /** يرسل نصاً (الحافظة مثلاً) كملف .txt. */
+  async sendText(peerId, text) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'barq-txt-'));
+    const f = path.join(dir, 'نص من برق.txt');
+    fs.writeFileSync(f, String(text), 'utf8');
+    try { await this.send(peerId, [f], [dir]); } catch (e) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* ignore */ } throw e; }
   }
 
   cancel() {
@@ -216,6 +266,59 @@ class Engine extends EventEmitter {
   }
 
   respondOffer(id, accept, trust = false) { const o = this.offers.get(id); if (o) o.finish(!!accept, !!trust); }
+
+  // ───────── الاتصال المباشر والاقتران ─────────
+  /** بيانات رمز QR وكود الاتصال لهذا الحاسوب. */
+  pairInfo() {
+    const addrs = localAddresses();
+    return {
+      id: this.config.data.id, name: this.config.data.name, port: this.port, addresses: addrs,
+      uri: addrs.length ? buildPairUri({ id: this.config.data.id, addresses: addrs, port: this.port }) : '',
+      code: addrs.length ? encodeAddress(addrs[0]) : ''
+    };
+  }
+
+  /** اتصال يدوي بجهاز آخر بكوده أو عنوانه (للحواسيب أو حين يفشل الاكتشاف التلقائي). */
+  async addManual(text) {
+    const target = parseTarget(text);
+    if (!target) return { error: 'الكود أو العنوان غير صحيح. اكتب الكود كما يظهر على الجهاز الآخر، أو عنوان IP.' };
+    const { host, port } = target;
+    const real = () => this.peers().find((p) => p.host === host && !p.id.startsWith('manual-'));
+    this.discovery.probeTo(host, this.discovery.port);
+    for (let i = 0; i < 12; i++) { await sleep(150); const p = real(); if (p) return { peer: p }; }
+    if (!(await tcpReachable(host, port, 1500))) {
+      return { error: 'ما رد الجهاز. تأكد أن برق مفتوح عليه، وأنهما على نفس الشبكة، وأن جدار الحماية يسمح لبرق.' };
+    }
+    const peer = { id: `manual-${host}:${port}`, name: host, platform: 'device', host, port };
+    this.peerBook.pin(peer);
+    this.emit('peers', this.peers());
+    return { peer };
+  }
+
+  // ───────── الإعدادات والأجهزة الموثوقة ─────────
+  getSettings() { return Object.assign({}, this.config.data.settings, { downloadDir: this.downloadDir }); }
+
+  setSetting(key, value) {
+    const st = this.config.data.settings;
+    if (['autoStart', 'keepInTray', 'notifications', 'sendTo'].includes(key)) st[key] = !!value;
+    else if (key === 'downloadDir') {
+      const dir = String(value || '');
+      if (dir) { fs.mkdirSync(dir, { recursive: true }); fs.accessSync(dir, fs.constants.W_OK); }
+      st.downloadDir = dir;
+    } else throw new Error('إعداد غير معروف');
+    this.config.save();
+    this.emit('settings', this.getSettings());
+    if (key === 'downloadDir') this.emit('received');
+    return this.getSettings();
+  }
+
+  trustedList() { return Object.keys(this.config.data.trusted).map((id) => ({ id, name: this.config.data.trusted[id] })); }
+
+  removeTrusted(id) {
+    delete this.config.data.trusted[id];
+    this.config.save();
+    return this.trustedList();
+  }
 
   // ───────── الملفات المستلمة ─────────
   listReceived() {
